@@ -151,11 +151,18 @@
                         </span>
                         <i class="fa-solid fa-chevron-right text-[10px] text-[#A8C5BF] transition-transform duration-200" id="iconFolderAtt"></i>
                     </button>
-                    <div id="folderAtt" class="folder-content space-y-0.5 pl-1.5 mt-1 {% if request.path not in ['/attendance', '/geo-attendance'] %}hidden{% endif %}">
+                    <div id="folderAtt" class="folder-content space-y-0.5 pl-1.5 mt-1 {% if request.path not in ['/attendance', '/attendance/monthly', '/geo-attendance'] %}hidden{% endif %}">
                         <a href="{{ url_for('attendance_view') }}" class="sidebar-sub-item flex items-center justify-between px-3 py-2 rounded-xl text-[#A8C5BF] bg-transparent hover:bg-[#1E4940] hover:text-white transition {% if request.path == '/attendance' %}active-sidebar-pill{% endif %}">
                             <div class="flex items-center gap-2.5">
                                 <i class="fa-solid fa-camera w-4 text-center text-[#A8C5BF]"></i>
                                 <span class="sidebar-text">Photo Attendance</span>
+                            </div>
+                            <span class="active-indicator hidden w-1 h-4 rounded-full bg-[#D97706]"></span>
+                        </a>
+                        <a href="{{ url_for('monthly_attendance_view') }}" class="sidebar-sub-item flex items-center justify-between px-3 py-2 rounded-xl text-[#A8C5BF] bg-transparent hover:bg-[#1E4940] hover:text-white transition {% if request.path == '/attendance/monthly' %}active-sidebar-pill{% endif %}">
+                            <div class="flex items-center gap-2.5">
+                                <i class="fa-solid fa-calendar-days w-4 text-center text-[#A8C5BF]"></i>
+                                <span class="sidebar-text">Monthly Attendance</span>
                             </div>
                             <span class="active-indicator hidden w-1 h-4 rounded-full bg-[#D97706]"></span>
                         </a>

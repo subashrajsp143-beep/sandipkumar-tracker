@@ -33,7 +33,7 @@
     {% if not is_supervisor_view %}
     <!-- Dual Attendance Mode Switcher Header (Owner Only) -->
     <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 no-print">
-        <div class="flex items-center gap-2 w-full sm:w-auto">
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <span class="px-4 py-2 rounded-xl bg-[#166534] text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-sm">
                 <i class="fa-solid fa-clipboard-list text-amber-300"></i>
                 <span>1. 📝 Manual Attendance (21 Sites Sheet)</span>
@@ -41,6 +41,10 @@
             <a href="/geo-attendance" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#166534] hover:text-[#14532D] font-bold text-xs sm:text-sm flex items-center gap-2 border border-[#E2E8F0] transition">
                 <i class="fa-solid fa-satellite-dish text-indigo-600"></i>
                 <span>2. 📍 GPS Attendance (Geo-Location) ↗</span>
+            </a>
+            <a href="{{ url_for('monthly_attendance_view', month=selected_date[:7]) }}" class="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 font-black text-xs sm:text-sm flex items-center gap-2 border border-amber-300 transition">
+                <i class="fa-solid fa-calendar-days text-amber-600"></i>
+                <span>3. 📅 Monthly Attendance ↗</span>
             </a>
         </div>
     </div>
@@ -81,6 +85,13 @@
                 <label for="attDateInput" class="text-xs font-bold text-slate-700">Date:</label>
                 <input type="date" id="attDateInput" value="{{ selected_date }}" onchange="changeAttendanceDate(this.value)" class="bg-transparent text-xs font-bold text-slate-900 border-none focus:outline-none">
             </div>
+
+            <a href="{{ url_for('monthly_attendance_view', month=selected_date[:7], site_id=(locked_site.id if is_supervisor_view and locked_site else none)) }}"
+               class="px-3.5 py-2 rounded-xl bg-[#EAF5EF] hover:bg-[#DCEAE5] text-[#163F37] border border-[#166534]/30 text-xs font-black shadow-sm transition flex items-center gap-1.5"
+               title="View full month site-wise attendance">
+                <i class="fa-solid fa-calendar-days text-[#166534]"></i>
+                <span>Monthly View</span>
+            </a>
 
 {% if not is_supervisor_view %}
             <button type="button" onclick="autoFetchFromGps()" id="autoFetchGpsBtn" 

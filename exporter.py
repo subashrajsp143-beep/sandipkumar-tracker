@@ -1516,3 +1516,294 @@ def generate_dpr_sheet_pdf(sheet, rows):
     doc.build(elements)
     buf.seek(0)
     return buf
+
+
+def generate_monthly_manpower_excel(report, selected_site=None):
+    """
+    Generates a clean month-wise attendance Excel workbook:
+    - All 21 Sites view: Sheet 1 = Daily Matrix (Site x Day 1..N), Sheet 2 = Role-Wise Monthly Summary.
+    - Single Site view: Sheet 1 = Day-by-Day Attendance Register, Sheet 2 = GPS/Photo Worker Monthly Summary.
+    """
+    wb = Workbook()
+
+    title_fill = PatternFill(start_color="163F37", end_color="163F37", fill_type="solid")
+    sub_fill = PatternFill(start_color="166534", end_color="166534", fill_type="solid")
+    sunday_fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+    working_fill = PatternFill(start_color="ECFDF5", end_color="ECFDF5", fill_type="solid")
+    closed_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    zebra_fill = PatternFill(start_color="F8FAF9", end_color="F8FAF9", fill_type="solid")
+    tot_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
+
+    w_title_font = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
+    hdr_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    cell_font = Font(name="Calibri", size=10, color="111827")
+    bold_font = Font(name="Calibri", size=10, bold=True, color="163F37")
+
+    days_meta = report["days_meta"]
+    month_label = report["month_label"]
+    summary = report["summary"]
+
+    if selected_site:
+        # Sheet 1: Single Site Day-by-Day Full Month Register
+        ws = wb.active
+        ws.title = "Monthly Site Attendance"
+        ws.merge_cells("A1:M1")
+        t = ws["A1"]
+        t.value = f"M/S SANDIP KUMAR - {selected_site['name'].upper()} ({selected_site['code']}) MONTHLY ATTENDANCE - {month_label.upper()}"
+        t.font = w_title_font
+        t.fill = title_fill
+        t.alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[1].height = 28
+
+        headers = [
+            "DATE", "DAY", "SITE INCHARGE", "SUPERVISOR", "ELECTRICIAN",
+            "GI MISTRI", "DEO", "PLUMBER", "HELPER", "OTHER", "TOTAL", "STATUS", "REMARKS"
+        ]
+        ws.row_dimensions[2].height = 24
+        for ci, h in enumerate(headers, start=1):
+            c = ws.cell(row=2, column=ci, value=h)
+            c.font = hdr_font
+            c.fill = sub_fill
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = THIN_BORDER
+
+        role_keys = ["site_incharge", "supervisor", "electrician", "gi_mistri", "deo", "plumber", "helper", "other"]
+        r_idx = 3
+        for drow in report["single_site_days"]:
+            st_lbl = "Working" if drow["status"] == "working" else ("Closed / 0" if drow["status"] == "closed" else "No Entry")
+            vals = [
+                drow["date_str"],
+                drow["weekday"],
+                *[drow[rk] if drow[rk] > 0 else "" for rk in role_keys],
+                drow["total"] if drow["recorded"] else "",
+                st_lbl,
+                drow["remarks"].upper() if drow["remarks"] else ""
+            ]
+            row_fill = sunday_fill if drow["is_sunday"] else (zebra_fill if r_idx % 2 == 0 else None)
+            if drow["status"] == "working":
+                row_fill = working_fill
+            elif drow["status"] == "closed":
+                row_fill = closed_fill
+
+            for ci, v in enumerate(vals, start=1):
+                c = ws.cell(row=r_idx, column=ci, value=v)
+                c.font = Font(name="Calibri", size=10, bold=(ci in (1, 11) and drow["total"] > 0))
+                c.border = THIN_BORDER
+                c.alignment = Alignment(horizontal="left" if ci == 13 else "center", vertical="center")
+                if row_fill:
+                    c.fill = row_fill
+            ws.row_dimensions[r_idx].height = 19
+            r_idx += 1
+
+        # Footer totals
+        rt = summary["role_totals"]
+        tot_vals = [
+            "TOTAL", f"{summary['active_days']} Days",
+            *[rt[rk] for rk in role_keys],
+            summary["total_mandays"],
+            f"Avg {summary['avg_daily_total']}",
+            ""
+        ]
+        ws.row_dimensions[r_idx].height = 22
+        for ci, v in enumerate(tot_vals, start=1):
+            c = ws.cell(row=r_idx, column=ci, value=v)
+            c.font = bold_font
+            c.fill = tot_fill
+            c.border = THIN_BORDER
+            c.alignment = Alignment(horizontal="center", vertical="center")
+
+        widths = [13, 8, 13, 12, 12, 11, 8, 10, 10, 9, 10, 12, 28]
+        for ci, w in enumerate(widths, start=1):
+            ws.column_dimensions[get_column_letter(ci)].width = w
+        ws.freeze_panes = "A3"
+
+        # Sheet 2: Worker Photo / GPS Monthly Matrix
+        ws_gps = wb.create_sheet(title="GPS Worker Attendance")
+        total_cols = len(days_meta) + 4
+        ws_gps.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
+        tg = ws_gps.cell(row=1, column=1, value=f"GPS / PHOTO WORKER ATTENDANCE - {selected_site['name'].upper()} - {month_label.upper()}")
+        tg.font = w_title_font
+        tg.fill = title_fill
+        tg.alignment = Alignment(horizontal="center", vertical="center")
+        ws_gps.row_dimensions[1].height = 26
+
+        g_hdr = ["WORKER NAME", "ROLE"] + [f"{dm['day']:02d}" for dm in days_meta] + ["PRESENT DAYS", "HOURS"]
+        ws_gps.row_dimensions[2].height = 22
+        for ci, h in enumerate(g_hdr, start=1):
+            c = ws_gps.cell(row=2, column=ci, value=h)
+            c.font = hdr_font
+            c.fill = sub_fill
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            c.border = THIN_BORDER
+
+        gr = 3
+        for wm in report["worker_matrix"]:
+            vals = [wm["worker_name"], wm["role"]] + [("P" if cell else "") for cell in wm["cells"]] + [wm["present_days"], wm["total_hours"]]
+            for ci, v in enumerate(vals, start=1):
+                c = ws_gps.cell(row=gr, column=ci, value=v)
+                c.font = Font(name="Calibri", size=9, bold=(v == "P" or ci in (1, total_cols - 1)))
+                c.border = THIN_BORDER
+                c.alignment = Alignment(horizontal="left" if ci == 1 else "center", vertical="center")
+                if v == "P":
+                    c.fill = working_fill
+            ws_gps.row_dimensions[gr].height = 19
+            gr += 1
+
+        ws_gps.column_dimensions["A"].width = 24
+        ws_gps.column_dimensions["B"].width = 14
+        for di in range(len(days_meta)):
+            ws_gps.column_dimensions[get_column_letter(di + 3)].width = 4.2
+        ws_gps.column_dimensions[get_column_letter(total_cols - 1)].width = 13
+        ws_gps.column_dimensions[get_column_letter(total_cols)].width = 9
+        ws_gps.freeze_panes = "C3"
+    else:
+        # Sheet 1: All 21 Sites Daily Matrix
+        ws = wb.active
+        ws.title = "Daily Matrix"
+        total_cols = 2 + len(days_meta) + 3
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
+        t = ws.cell(row=1, column=1, value=f"M/S SANDIP KUMAR - 21 SITES MONTHLY ATTENDANCE MATRIX - {month_label.upper()}")
+        t.font = w_title_font
+        t.fill = title_fill
+        t.alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[1].height = 28
+
+        hdrs = ["SL", "SITE NAME"] + [f"{dm['day']:02d}\n{dm['weekday_short']}" for dm in days_meta] + ["DAYS", "TOTAL", "AVG"]
+        ws.row_dimensions[2].height = 28
+        for ci, h in enumerate(hdrs, start=1):
+            c = ws.cell(row=2, column=ci, value=h)
+            c.font = hdr_font
+            c.fill = sub_fill
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = THIN_BORDER
+
+        r_idx = 3
+        for idx, srow in enumerate(report["site_matrix"], start=1):
+            ws.cell(row=r_idx, column=1, value=idx).alignment = Alignment(horizontal="center", vertical="center")
+            ws.cell(row=r_idx, column=2, value=srow["site_name"].upper()).alignment = Alignment(horizontal="left", vertical="center")
+            ws.cell(row=r_idx, column=1).font = cell_font
+            ws.cell(row=r_idx, column=2).font = bold_font
+            ws.cell(row=r_idx, column=1).border = THIN_BORDER
+            ws.cell(row=r_idx, column=2).border = THIN_BORDER
+
+            for di, cell_data in enumerate(srow["cells"], start=3):
+                val = cell_data["total"] if cell_data["total"] > 0 else ("0" if cell_data["status"] == "closed" else "")
+                c = ws.cell(row=r_idx, column=di, value=val)
+                c.border = THIN_BORDER
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                c.font = Font(name="Calibri", size=9, bold=(cell_data["total"] > 0))
+                if cell_data["status"] == "working":
+                    c.fill = working_fill
+                elif cell_data["status"] == "closed":
+                    c.fill = closed_fill
+                elif cell_data["is_sunday"]:
+                    c.fill = sunday_fill
+
+            tail_vals = [srow["working_days"], srow["total_mandays"], srow["avg_per_day"]]
+            for ti, tv in enumerate(tail_vals, start=3 + len(days_meta)):
+                c = ws.cell(row=r_idx, column=ti, value=tv)
+                c.font = bold_font
+                c.fill = zebra_fill
+                c.border = THIN_BORDER
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            ws.row_dimensions[r_idx].height = 19
+            r_idx += 1
+
+        # Bottom Total Row
+        ws.cell(row=r_idx, column=1, value="").border = THIN_BORDER
+        c_lbl = ws.cell(row=r_idx, column=2, value="DAILY TOTAL")
+        c_lbl.font = bold_font
+        c_lbl.fill = tot_fill
+        c_lbl.border = THIN_BORDER
+        c_lbl.alignment = Alignment(horizontal="center", vertical="center")
+        ws.cell(row=r_idx, column=1).fill = tot_fill
+
+        for di, dm in enumerate(days_meta, start=3):
+            dtot = report["day_totals"].get(dm["day"], 0)
+            c = ws.cell(row=r_idx, column=di, value=dtot if dtot > 0 else "")
+            c.font = bold_font
+            c.fill = tot_fill
+            c.border = THIN_BORDER
+            c.alignment = Alignment(horizontal="center", vertical="center")
+
+        end_base = 3 + len(days_meta)
+        for ti, tv in enumerate([summary["active_days"], summary["total_mandays"], summary["avg_daily_total"]], start=end_base):
+            c = ws.cell(row=r_idx, column=ti, value=tv)
+            c.font = bold_font
+            c.fill = tot_fill
+            c.border = THIN_BORDER
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[r_idx].height = 22
+
+        ws.column_dimensions["A"].width = 6
+        ws.column_dimensions["B"].width = 18
+        for di in range(len(days_meta)):
+            ws.column_dimensions[get_column_letter(di + 3)].width = 4.6
+        ws.column_dimensions[get_column_letter(end_base)].width = 7
+        ws.column_dimensions[get_column_letter(end_base + 1)].width = 9
+        ws.column_dimensions[get_column_letter(end_base + 2)].width = 7
+        ws.freeze_panes = "C3"
+
+        # Sheet 2: Role-Wise Monthly Summary by Site
+        ws_role = wb.create_sheet(title="Role Summary")
+        ws_role.merge_cells("A1:M1")
+        tr = ws_role["A1"]
+        tr.value = f"ROLE-WISE MONTHLY MANPOWER SUMMARY - {month_label.upper()}"
+        tr.font = w_title_font
+        tr.fill = title_fill
+        tr.alignment = Alignment(horizontal="center", vertical="center")
+        ws_role.row_dimensions[1].height = 26
+
+        r_hdrs = [
+            "SL", "SITE NAME", "SITE INCHARGE", "SUPERVISOR", "ELECTRICIAN",
+            "GI MISTRI", "DEO", "PLUMBER", "HELPER", "OTHER", "WORKING DAYS", "TOTAL MAN-DAYS", "AVG / DAY"
+        ]
+        ws_role.row_dimensions[2].height = 24
+        for ci, h in enumerate(r_hdrs, start=1):
+            c = ws_role.cell(row=2, column=ci, value=h)
+            c.font = hdr_font
+            c.fill = sub_fill
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = THIN_BORDER
+
+        role_keys = ["site_incharge", "supervisor", "electrician", "gi_mistri", "deo", "plumber", "helper", "other"]
+        rr = 3
+        for idx, srow in enumerate(report["site_matrix"], start=1):
+            vals = [
+                idx, srow["site_name"].upper(),
+                *[srow["role_sums"][rk] if srow["role_sums"][rk] > 0 else "" for rk in role_keys],
+                srow["working_days"], srow["total_mandays"], srow["avg_per_day"]
+            ]
+            for ci, v in enumerate(vals, start=1):
+                c = ws_role.cell(row=rr, column=ci, value=v)
+                c.font = bold_font if ci in (2, 12) else cell_font
+                c.border = THIN_BORDER
+                c.alignment = Alignment(horizontal="left" if ci == 2 else "center", vertical="center")
+                if idx % 2 == 0:
+                    c.fill = zebra_fill
+            ws_role.row_dimensions[rr].height = 19
+            rr += 1
+
+        rt = summary["role_totals"]
+        tot_vals = [
+            "", "GRAND TOTAL",
+            *[rt[rk] for rk in role_keys],
+            summary["active_days"], summary["total_mandays"], summary["avg_daily_total"]
+        ]
+        for ci, v in enumerate(tot_vals, start=1):
+            c = ws_role.cell(row=rr, column=ci, value=v)
+            c.font = bold_font
+            c.fill = tot_fill
+            c.border = THIN_BORDER
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        ws_role.row_dimensions[rr].height = 22
+
+        r_widths = [6, 20, 14, 12, 12, 11, 8, 10, 10, 9, 13, 15, 11]
+        for ci, w in enumerate(r_widths, start=1):
+            ws_role.column_dimensions[get_column_letter(ci)].width = w
+        ws_role.freeze_panes = "C3"
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output

@@ -7,7 +7,7 @@
 
     <!-- Dual Attendance Mode Switcher Header (Same Clean Design) -->
     <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 no-print">
-        <div class="flex items-center gap-2 w-full sm:w-auto">
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <a href="/attendance" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-bold text-xs sm:text-sm flex items-center gap-2 border border-slate-200 transition">
                 <i class="fa-solid fa-clipboard-list text-indigo-600"></i>
                 <span>1. 📝 Manual Attendance (21 Sites Sheet) ↗</span>
@@ -16,6 +16,10 @@
                 <i class="fa-solid fa-satellite-dish text-amber-300"></i>
                 <span>2. 📍 GPS Attendance (Geo-Location)</span>
             </span>
+            <a href="{{ url_for('monthly_attendance_view', month=date_str[:7]) }}" class="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 font-black text-xs sm:text-sm flex items-center gap-2 border border-amber-300 transition">
+                <i class="fa-solid fa-calendar-days text-amber-600"></i>
+                <span>3. 📅 Monthly Attendance ↗</span>
+            </a>
         </div>
 
     </div>

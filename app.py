@@ -2071,6 +2071,104 @@ def export_manpower_pdf():
         mimetype="application/pdf"
     )
 
+
+def _resolve_monthly_attendance_params():
+    """Shared month + site resolution with strict supervisor site isolation."""
+    is_owner = session.get("is_owner", False) or session.get("role") == "owner"
+    user_site_id = session.get("site_id")
+    is_supervisor_view = (not is_owner and bool(user_site_id))
+
+    all_sites = database.get_all_sites()
+    if is_supervisor_view:
+        locked_sid = int(user_site_id)
+        selected_site_id = locked_sid
+        sites = [s for s in all_sites if s["id"] == locked_sid]
+    else:
+        raw_sid = (request.args.get("site_id") or "").strip()
+        selected_site_id = int(raw_sid) if raw_sid.isdigit() else None
+        if selected_site_id and not any(s["id"] == selected_site_id for s in all_sites):
+            selected_site_id = None
+        sites = all_sites
+
+    selected_site = database.get_site_by_id(selected_site_id) if selected_site_id else None
+    available_months = database.get_available_manpower_months(site_id=selected_site_id)
+
+    ist_now = datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30)
+    current_month_str = ist_now.strftime("%Y-%m")
+
+    raw_month = (request.args.get("month") or "").strip()
+    if raw_month and re.match(r"^\d{4}-(0[1-9]|1[0-2])$", raw_month):
+        selected_month = raw_month
+    elif any(m["ym"] == current_month_str for m in available_months):
+        selected_month = current_month_str
+    elif available_months:
+        selected_month = available_months[0]["ym"]
+    else:
+        selected_month = current_month_str
+
+    y, m = int(selected_month[:4]), int(selected_month[5:7])
+    prev_month = f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
+    next_month = f"{y + 1}-01" if m == 12 else f"{y}-{m + 1:02d}"
+
+    return {
+        "is_owner": is_owner,
+        "is_supervisor_view": is_supervisor_view,
+        "sites": sites,
+        "selected_site_id": selected_site_id,
+        "selected_site": selected_site,
+        "available_months": available_months,
+        "selected_month": selected_month,
+        "current_month_str": current_month_str,
+        "prev_month": prev_month,
+        "next_month": next_month,
+    }
+
+
+@app.route("/attendance/monthly")
+def monthly_attendance_view():
+    params = _resolve_monthly_attendance_params()
+    report = database.get_monthly_manpower_report(
+        params["selected_month"],
+        site_id=params["selected_site_id"]
+    )
+    return render_template(
+        "monthly_attendance.html",
+        report=report,
+        sites=params["sites"],
+        selected_site=params["selected_site"],
+        selected_site_id=params["selected_site_id"],
+        selected_month=params["selected_month"],
+        current_month_str=params["current_month_str"],
+        prev_month=params["prev_month"],
+        next_month=params["next_month"],
+        available_months=params["available_months"],
+        is_supervisor_view=params["is_supervisor_view"],
+        is_owner=params["is_owner"]
+    )
+
+
+@app.route("/export/manpower-monthly-excel")
+def export_manpower_monthly_excel():
+    params = _resolve_monthly_attendance_params()
+    report = database.get_monthly_manpower_report(
+        params["selected_month"],
+        site_id=params["selected_site_id"]
+    )
+    excel_file = exporter.generate_monthly_manpower_excel(report, selected_site=params["selected_site"])
+    clean_month = params["selected_month"].replace("-", "_")
+    if params["selected_site"]:
+        clean_site = re.sub(r"[^A-Za-z0-9]+", "_", params["selected_site"]["name"]).strip("_").upper()
+        filename = f"MONTHLY_ATTENDANCE_{clean_site}_{clean_month}.xlsx"
+    else:
+        filename = f"MONTHLY_ATTENDANCE_ALL_SITES_{clean_month}.xlsx"
+
+    return send_file(
+        excel_file,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
 # ==========================================
 # 8.1 SITE WORK PHOTOS & A4 4-PHOTO ALBUM ROUTES
 # ==========================================

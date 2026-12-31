@@ -1,0 +1,610 @@
+{% extends "base.html" %}
+
+{% block title %}Monthly Attendance — {{ report.month_label }}{% if selected_site %} ({{ selected_site.name }}){% endif %} - M/S Sandip Kumar{% endblock %}
+
+{% block content %}
+<style>
+.sticky-col-1 { position: sticky; left: 0; z-index: 10; }
+.sticky-col-2 { position: sticky; left: 36px; z-index: 10; }
+@media print {
+    @page {
+        size: A4 landscape;
+        margin: 5mm;
+    }
+    body {
+        background: white !important;
+        font-size: 8px !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+    .no-print, nav, header, footer, aside, #liveNewEntryToast, #tapLangContainer, #pwaInstallBanner {
+        display: none !important;
+    }
+    .sticky-col-1, .sticky-col-2 {
+        position: static !important;
+    }
+    .overflow-x-auto {
+        overflow: visible !important;
+    }
+    table {
+        width: 100% !important;
+        page-break-inside: auto !important;
+    }
+    tr {
+        page-break-inside: avoid !important;
+    }
+}
+</style>
+
+<div class="space-y-5">
+
+    <!-- Mode Switcher Header -->
+    <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2 no-print">
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ url_for('attendance_view') }}" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#166534] font-bold text-xs sm:text-sm flex items-center gap-2 border border-[#E2E8F0] transition">
+                <i class="fa-solid fa-clipboard-list text-[#166534]"></i>
+                <span>1. 📝 Manual Attendance (Daily Sheet)</span>
+            </a>
+            {% if not is_supervisor_view %}
+            <a href="/geo-attendance" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#166534] font-bold text-xs sm:text-sm flex items-center gap-2 border border-[#E2E8F0] transition">
+                <i class="fa-solid fa-satellite-dish text-indigo-600"></i>
+                <span>2. 📍 GPS Attendance</span>
+            </a>
+            {% endif %}
+            <span class="px-4 py-2 rounded-xl bg-[#166534] text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-sm">
+                <i class="fa-solid fa-calendar-days text-amber-300"></i>
+                <span>{% if is_supervisor_view %}2.{% else %}3.{% endif %} 📅 Monthly Attendance</span>
+            </span>
+        </div>
+    </div>
+
+    <!-- Top Header & Filter Controls -->
+    <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-lg bg-[#EAF5EF] text-[#163F37] font-mono text-[11px] font-bold uppercase border border-[#E5ECE9]">
+                        Month-Wise Register
+                    </span>
+                    {% if selected_site %}
+                    <span class="px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-900 text-[11px] font-black border border-teal-300 inline-flex items-center gap-1">
+                        {% if is_supervisor_view %}<i class="fa-solid fa-lock text-teal-700"></i>{% else %}<i class="fa-solid fa-location-dot text-teal-700"></i>{% endif %}
+                        {{ selected_site.name }} ({{ selected_site.code }})
+                    </span>
+                    {% else %}
+                    <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                        All {{ report.summary.sites_count }} Sites Consolidated
+                    </span>
+                    {% endif %}
+                </div>
+                <h1 class="text-2xl font-black text-[#163F37] mt-1.5 flex items-center gap-2">
+                    <i class="fa-solid fa-calendar-check text-[#166534]"></i>
+                    <span>
+                        {% if selected_site %}
+                            {{ selected_site.name }} — {{ report.month_label }}
+                        {% else %}
+                            Monthly Site Attendance — {{ report.month_label }}
+                        {% endif %}
+                    </span>
+                </h1>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    {% if selected_site %}
+                        Poora mahine (Day 1 to {{ report.num_days }}) ka role-wise attendance register aur photo/GPS attendance summary.
+                    {% else %}
+                        Sabhi sites ka poora mahine (Day 1 to {{ report.num_days }}) ka matrix. Kisi bhi site ke naam par click karke us site ka day-by-day view dekhein.
+                    {% endif %}
+                </p>
+            </div>
+
+            <!-- Action Controls -->
+            <div class="flex flex-wrap items-center gap-2 no-print">
+                <a href="{{ url_for('export_manpower_monthly_excel', month=selected_month, site_id=selected_site_id) }}"
+                   class="px-3.5 py-2 rounded-xl bg-[#166534] hover:bg-[#14532D] text-white text-xs font-black shadow-sm transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-file-excel text-emerald-200 text-sm"></i>
+                    <span>Download Excel</span>
+                </a>
+                <button type="button" onclick="window.print()"
+                        class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#163F37] border border-slate-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
+                    <i class="fa-solid fa-print"></i>
+                    <span>Print (A4)</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Month & Site Filter Bar -->
+        <div class="pt-3 border-t border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">
+            <div class="flex flex-wrap items-center gap-2">
+                <!-- Prev Month -->
+                <button type="button" onclick="navigateMonthly('{{ prev_month }}', '{{ selected_site_id or '' }}')"
+                        class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center border border-slate-200 transition cursor-pointer"
+                        title="Previous Month ({{ prev_month }})">
+                    <i class="fa-solid fa-chevron-left text-xs"></i>
+                </button>
+
+                <!-- Month Picker -->
+                <div class="flex items-center gap-2 bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 shadow-xs">
+                    <i class="fa-solid fa-calendar text-[#166534] text-xs"></i>
+                    <label for="monthPicker" class="text-xs font-bold text-slate-600">Month:</label>
+                    <input type="month" id="monthPicker" value="{{ selected_month }}"
+                           onchange="navigateMonthly(this.value, '{{ selected_site_id or '' }}')"
+                           class="bg-transparent text-xs font-black text-slate-900 border-none focus:outline-none cursor-pointer">
+                </div>
+
+                <!-- Next Month -->
+                <button type="button" onclick="navigateMonthly('{{ next_month }}', '{{ selected_site_id or '' }}')"
+                        class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center border border-slate-200 transition cursor-pointer"
+                        title="Next Month ({{ next_month }})">
+                    <i class="fa-solid fa-chevron-right text-xs"></i>
+                </button>
+
+                <!-- Site Dropdown (Owner can switch; Supervisor sees locked label) -->
+                {% if not is_supervisor_view %}
+                <div class="flex items-center gap-2 bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 shadow-xs">
+                    <i class="fa-solid fa-location-dot text-[#166534] text-xs"></i>
+                    <label for="siteFilterSelect" class="text-xs font-bold text-slate-600">Site:</label>
+                    <select id="siteFilterSelect" onchange="navigateMonthly('{{ selected_month }}', this.value)"
+                            class="bg-transparent text-xs font-black text-slate-900 border-none focus:outline-none cursor-pointer max-w-[180px]">
+                        <option value="" {% if not selected_site_id %}selected{% endif %}>All {{ sites|length }} Sites</option>
+                        {% for s in sites %}
+                        <option value="{{ s.id }}" {% if selected_site_id == s.id %}selected{% endif %}>{{ s.name }} ({{ s.code }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+
+                {% if selected_site_id and not is_supervisor_view %}
+                <a href="{{ url_for('monthly_attendance_view', month=selected_month) }}"
+                   class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition flex items-center gap-1">
+                    <i class="fa-solid fa-arrow-left text-[10px]"></i> All Sites Matrix
+                </a>
+                {% endif %}
+            </div>
+
+            <!-- Quick Month Chips (Months with Saved Data + Current Month) -->
+            <div class="flex flex-wrap items-center gap-1.5">
+                {% if selected_month != current_month_str %}
+                <button type="button" onclick="navigateMonthly('{{ current_month_str }}', '{{ selected_site_id or '' }}')"
+                        class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold transition cursor-pointer">
+                    This Month
+                </button>
+                {% endif %}
+                {% for m in available_months[:6] %}
+                <button type="button" onclick="navigateMonthly('{{ m.ym }}', '{{ selected_site_id or '' }}')"
+                        class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer {% if m.ym == selected_month %}bg-[#163F37] text-white border-[#163F37] shadow-xs{% else %}bg-white hover:bg-[#EAF5EF] text-slate-700 border-slate-200{% endif %}"
+                        title="{{ m.days_count }} days recorded, {{ m.total_mandays }} man-days">
+                    {{ m.short_label }}
+                    {% if m.total_mandays > 0 %}
+                    <span class="ml-1 text-[10px] opacity-80">({{ m.days_count }}d)</span>
+                    {% endif %}
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <!-- 4 Monthly Summary KPI Cards -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+                <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Man-Days</span>
+                <p class="text-2xl font-black text-[#163F37] mt-1">{{ report.summary.total_mandays }}</p>
+                <span class="text-[11px] text-[#166534] font-semibold block mt-0.5">
+                    {% if selected_site %}{{ selected_site.name }}{% else %}{{ report.summary.active_sites_in_month }} / {{ report.summary.sites_count }} Active Sites{% endif %}
+                </span>
+            </div>
+            <div class="w-11 h-11 rounded-xl bg-[#EAF5EF] text-[#166534] flex items-center justify-center text-xl">
+                <i class="fa-solid fa-people-group"></i>
+            </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+                <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Days Recorded</span>
+                <p class="text-2xl font-black text-indigo-700 mt-1">{{ report.summary.days_recorded }} <span class="text-sm font-bold text-slate-400">/ {{ report.summary.days_in_month }}</span></p>
+                <span class="text-[11px] text-indigo-600 font-semibold block mt-0.5">
+                    {{ report.summary.active_days }} Working Day{{ 's' if report.summary.active_days != 1 else '' }}
+                </span>
+            </div>
+            <div class="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-xl">
+                <i class="fa-solid fa-calendar-check"></i>
+            </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+                <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Avg Daily Manpower</span>
+                <p class="text-2xl font-black text-amber-600 mt-1">{{ report.summary.avg_daily_total }}</p>
+                <span class="text-[11px] text-amber-700 font-semibold block mt-0.5">Per recorded day</span>
+            </div>
+            <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-xl">
+                <i class="fa-solid fa-chart-simple"></i>
+            </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-between">
+            <div>
+                <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Peak Day</span>
+                <p class="text-2xl font-black text-emerald-700 mt-1">{{ report.summary.peak_day_val if report.summary.peak_day_val > 0 else '—' }}</p>
+                <span class="text-[11px] text-emerald-600 font-semibold block mt-0.5">
+                    {{ report.summary.peak_day_date }}
+                    {% if report.summary.gps_total_punches > 0 %} · {{ report.summary.gps_total_punches }} GPS{% endif %}
+                </span>
+            </div>
+            <div class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl">
+                <i class="fa-solid fa-trophy"></i>
+            </div>
+        </div>
+    </div>
+
+    {% if not selected_site %}
+    <!-- ================================================================ -->
+    <!-- ALL 21 SITES VIEW: DAY 1..N MATRIX TABLE                          -->
+    <!-- ================================================================ -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm sm:text-base font-black text-[#163F37] flex items-center gap-2">
+                    <i class="fa-solid fa-table-cells text-[#166534]"></i>
+                    <span>Day-by-Day Matrix — {{ report.month_label }}</span>
+                </h2>
+                <div class="flex flex-wrap items-center gap-3 text-[10px] font-bold text-slate-500 mt-1">
+                    <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-100 border border-emerald-400 inline-block"></span> Working (Manpower Count)</span>
+                    <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-amber-100 border border-amber-400 inline-block"></span> Closed / 0</span>
+                    <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-rose-50 border border-rose-200 inline-block"></span> Sunday</span>
+                    <span class="inline-flex items-center gap-1">— No Entry</span>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 no-print">
+                <input type="text" id="siteMatrixSearch" oninput="filterSiteMatrixRows(this.value)"
+                       placeholder="Search site..."
+                       class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#166534] w-40">
+            </div>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-[11px] border-collapse" id="monthlyMatrixTable">
+                <thead>
+                    <tr class="bg-[#163F37] text-white uppercase font-black">
+                        <th class="sticky-col-1 bg-[#163F37] py-2.5 px-2 text-center border-r border-white/15 w-9 min-w-[36px]">SL</th>
+                        <th class="sticky-col-2 bg-[#163F37] py-2.5 px-2.5 text-left border-r border-white/25 min-w-[130px]">SITE NAME</th>
+                        {% for dm in report.days_meta %}
+                        <th class="py-1.5 px-1 text-center border-r border-white/10 min-w-[30px] {% if dm.is_sunday %}bg-rose-800 text-rose-100{% endif %}"
+                            title="{{ dm.date_str }} ({{ dm.weekday }})">
+                            <a href="{{ url_for('attendance_view', date=dm.date_str) }}" class="block hover:underline">
+                                <div class="text-[11px] leading-tight">{{ '%02d'|format(dm.day) }}</div>
+                                <div class="text-[9px] font-semibold opacity-80 leading-tight">{{ dm.weekday_short }}</div>
+                            </a>
+                        </th>
+                        {% endfor %}
+                        <th class="py-2 px-2 text-center bg-[#14532D] border-l border-white/25 min-w-[44px]" title="Active Working Days">DAYS</th>
+                        <th class="py-2 px-2 text-center bg-[#14532D] border-l border-white/15 min-w-[54px]" title="Total Man-Days">TOTAL</th>
+                        <th class="py-2 px-2 text-center bg-[#14532D] border-l border-white/15 min-w-[44px]" title="Average per Working Day">AVG</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                    {% for srow in report.site_matrix %}
+                    <tr class="site-matrix-row hover:bg-slate-50/90 transition" data-site-name="{{ srow.site_name|lower }}">
+                        <td class="sticky-col-1 bg-white py-2 px-2 text-center font-mono font-bold text-slate-400 border-r border-slate-200">
+                            {{ loop.index }}
+                        </td>
+                        <td class="sticky-col-2 bg-white py-2 px-2.5 font-extrabold text-[#163F37] border-r border-slate-300 whitespace-nowrap">
+                            <a href="{{ url_for('monthly_attendance_view', month=selected_month, site_id=srow.site_id) }}"
+                               class="hover:underline hover:text-[#166534] inline-flex items-center gap-1"
+                               title="Open {{ srow.site_name }} day-by-day sheet">
+                                <span>{{ srow.site_name|upper }}</span>
+                                <i class="fa-solid fa-arrow-up-right-from-square text-[8px] text-slate-400 no-print"></i>
+                            </a>
+                        </td>
+                        {% for cell in srow.cells %}
+                        <td class="p-0.5 text-center border-r border-slate-100 {% if cell.is_sunday and cell.status == 'empty' %}bg-rose-50/60{% endif %}">
+                            <a href="{{ url_for('attendance_view', date=cell.date_str) }}"
+                               title="{{ cell.tooltip }}"
+                               class="flex items-center justify-center rounded h-6 min-w-[26px] font-bold transition
+                               {% if cell.status == 'working' %}
+                                   bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300/70
+                               {% elif cell.status == 'closed' %}
+                                   bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300/70 text-[10px]
+                               {% else %}
+                                   text-slate-300 hover:bg-slate-100
+                               {% endif %}">
+                                {% if cell.status == 'working' %}
+                                    {{ cell.total }}
+                                {% elif cell.status == 'closed' %}
+                                    0
+                                {% else %}
+                                    ·
+                                {% endif %}
+                            </a>
+                        </td>
+                        {% endfor %}
+                        <td class="py-2 px-1.5 text-center font-bold text-slate-700 bg-slate-50 border-l border-slate-300">{{ srow.working_days if srow.working_days > 0 else '—' }}</td>
+                        <td class="py-2 px-1.5 text-center font-black text-[#163F37] bg-[#EAF5EF]/70 border-l border-slate-200">{{ srow.total_mandays if srow.total_mandays > 0 else '—' }}</td>
+                        <td class="py-2 px-1.5 text-center font-bold text-slate-600 bg-slate-50 border-l border-slate-200">{{ srow.avg_per_day if srow.avg_per_day > 0 else '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr class="bg-slate-100 border-t-2 border-slate-400 font-black text-[#163F37]">
+                        <td class="sticky-col-1 bg-slate-100 py-2.5 px-2 border-r border-slate-300"></td>
+                        <td class="sticky-col-2 bg-slate-100 py-2.5 px-2.5 text-left border-r border-slate-300">DAILY TOTAL</td>
+                        {% for dm in report.days_meta %}
+                        {% set dtot = report.day_totals.get(dm.day, 0) %}
+                        <td class="py-2.5 px-1 text-center border-r border-slate-200 {% if dm.is_sunday %}bg-rose-100/70{% endif %}">
+                            {{ dtot if dtot > 0 else '' }}
+                        </td>
+                        {% endfor %}
+                        <td class="py-2.5 px-1.5 text-center border-l border-slate-300">{{ report.summary.active_days }}</td>
+                        <td class="py-2.5 px-1.5 text-center bg-[#DCEAE5] text-[#163F37] border-l border-slate-200">{{ report.summary.total_mandays }}</td>
+                        <td class="py-2.5 px-1.5 text-center border-l border-slate-200">{{ report.summary.avg_daily_total }}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+
+    <!-- Role-Wise Monthly Summary by Site -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h2 class="text-sm sm:text-base font-black text-[#163F37] flex items-center gap-2">
+                <i class="fa-solid fa-users-gear text-[#166534]"></i>
+                <span>Role-Wise Monthly Summary — {{ report.month_label }}</span>
+            </h2>
+            <span class="text-[11px] font-bold text-slate-500">Total Man-Days by Category</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+                <thead class="bg-slate-100 text-slate-700 uppercase font-black text-[10px] border-b border-slate-300">
+                    <tr>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200 w-10">SL</th>
+                        <th class="py-2.5 px-3 text-left border-r border-slate-200">SITE NAME</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">INCHARGE</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">SUP</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">ELEC</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">GI MISTRI</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">DEO</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">PLUMBER</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">HELPER</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200">OTHER</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200 bg-slate-200/70">WORK DAYS</th>
+                        <th class="py-2.5 px-2 text-center border-r border-slate-200 bg-[#EAF5EF]">TOTAL</th>
+                        <th class="py-2.5 px-2 text-center bg-slate-200/70">AVG/DAY</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                    {% for srow in report.site_matrix %}
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="py-2 px-2 text-center text-slate-400 font-mono font-bold border-r border-slate-100">{{ loop.index }}</td>
+                        <td class="py-2 px-3 font-bold text-[#163F37] border-r border-slate-100 whitespace-nowrap">
+                            <a href="{{ url_for('monthly_attendance_view', month=selected_month, site_id=srow.site_id) }}" class="hover:underline">
+                                {{ srow.site_name|upper }}
+                            </a>
+                        </td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.site_incharge or '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.supervisor or '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.electrician or '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.gi_mistri or '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.deo or '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.plumber or '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.helper or '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ srow.role_sums.other or '—' }}</td>
+                        <td class="py-2 px-2 text-center font-bold text-slate-700 border-r border-slate-200 bg-slate-50">{{ srow.working_days or '—' }}</td>
+                        <td class="py-2 px-2 text-center font-black text-[#163F37] border-r border-slate-200 bg-[#EAF5EF]/60">{{ srow.total_mandays or '—' }}</td>
+                        <td class="py-2 px-2 text-center font-bold text-slate-600 bg-slate-50">{{ srow.avg_per_day if srow.avg_per_day > 0 else '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot class="bg-slate-100 border-t-2 border-slate-400 font-black text-[#163F37]">
+                    {% set rt = report.summary.role_totals %}
+                    <tr>
+                        <td class="py-2.5 px-2 border-r border-slate-200"></td>
+                        <td class="py-2.5 px-3 text-left border-r border-slate-200">GRAND TOTAL</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.site_incharge }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.supervisor }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.electrician }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.gi_mistri }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.deo }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.plumber }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.helper }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.other }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ report.summary.active_days }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200 bg-[#DCEAE5]">{{ report.summary.total_mandays }}</td>
+                        <td class="py-2.5 px-2 text-center">{{ report.summary.avg_daily_total }}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+
+    {% else %}
+    <!-- ================================================================ -->
+    <!-- SINGLE SITE VIEW: DAY-BY-DAY FULL MONTH REGISTER                  -->
+    <!-- ================================================================ -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm sm:text-base font-black text-[#163F37] flex items-center gap-2">
+                    <i class="fa-solid fa-clipboard-list text-[#166534]"></i>
+                    <span>{{ selected_site.name }} — Day-by-Day Attendance ({{ report.month_label }})</span>
+                </h2>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                    Working: <strong class="text-emerald-700">{{ report.summary.active_days }} days</strong> ·
+                    Closed/0: <strong class="text-amber-700">{{ report.summary.closed_days }} days</strong> ·
+                    No Entry: <strong class="text-slate-600">{{ report.summary.days_in_month - report.summary.days_recorded }} days</strong>
+                </p>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+                <thead class="bg-[#163F37] text-white uppercase font-black text-[10px]">
+                    <tr>
+                        <th class="py-2.5 px-2.5 text-left border-r border-white/15">DATE</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/15">DAY</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">INCHARGE</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">SUP</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">ELEC</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">GI MISTRI</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">DEO</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">PLUMBER</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">HELPER</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/10">OTHER</th>
+                        <th class="py-2.5 px-2 text-center bg-[#14532D] border-r border-white/15">TOTAL</th>
+                        <th class="py-2.5 px-2 text-center border-r border-white/15">STATUS</th>
+                        <th class="py-2.5 px-3 text-left border-r border-white/15 min-w-[160px]">REMARKS</th>
+                        <th class="py-2.5 px-2 text-center no-print">ACTION</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                    {% for d in report.single_site_days %}
+                    <tr class="transition
+                        {% if d.status == 'working' %}bg-emerald-50/40 hover:bg-emerald-50
+                        {% elif d.status == 'closed' %}bg-amber-50/50 hover:bg-amber-50
+                        {% elif d.is_sunday %}bg-rose-50/40 hover:bg-rose-50/70
+                        {% else %}hover:bg-slate-50{% endif %}">
+                        <td class="py-2 px-2.5 font-mono font-bold text-slate-800 border-r border-slate-100 whitespace-nowrap">{{ d.date_str }}</td>
+                        <td class="py-2 px-2 text-center font-bold border-r border-slate-100 {% if d.is_sunday %}text-rose-600{% else %}text-slate-600{% endif %}">{{ d.weekday }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.site_incharge if d.site_incharge > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.supervisor if d.supervisor > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.electrician if d.electrician > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.gi_mistri if d.gi_mistri > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.deo if d.deo > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.plumber if d.plumber > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.helper if d.helper > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100">{{ d.other if d.other > 0 else '—' }}</td>
+                        <td class="py-2 px-2 text-center font-black border-r border-slate-200 {% if d.total > 0 %}text-emerald-800 bg-emerald-100/60{% else %}text-slate-400{% endif %}">
+                            {{ d.total if d.recorded else '—' }}
+                        </td>
+                        <td class="py-2 px-2 text-center border-r border-slate-100 whitespace-nowrap">
+                            {% if d.status == 'working' %}
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black border border-emerald-300">Working</span>
+                            {% elif d.status == 'closed' %}
+                            <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black border border-amber-300">Closed / 0</span>
+                            {% else %}
+                            <span class="text-[10px] font-semibold text-slate-400">No Entry</span>
+                            {% endif %}
+                        </td>
+                        <td class="py-2 px-3 text-[11px] font-semibold uppercase text-slate-700 border-r border-slate-100">{{ d.remarks or '' }}</td>
+                        <td class="py-2 px-2 text-center no-print">
+                            <a href="{{ url_for('attendance_view', date=d.date_str) }}"
+                               class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-[#166534] text-slate-700 hover:text-white text-[10px] font-bold transition inline-flex items-center gap-1">
+                                <i class="fa-solid fa-pen text-[9px]"></i> Edit
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot class="bg-slate-100 border-t-2 border-slate-400 font-black text-[#163F37]">
+                    {% set rt = report.summary.role_totals %}
+                    <tr>
+                        <td class="py-2.5 px-2.5 border-r border-slate-200">TOTAL</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ report.summary.active_days }}d</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.site_incharge }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.supervisor }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.electrician }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.gi_mistri }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.deo }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.plumber }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.helper }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">{{ rt.other }}</td>
+                        <td class="py-2.5 px-2 text-center bg-[#DCEAE5] border-r border-slate-200">{{ report.summary.total_mandays }}</td>
+                        <td class="py-2.5 px-2 text-center border-r border-slate-200">Avg {{ report.summary.avg_daily_total }}</td>
+                        <td class="py-2.5 px-3 border-r border-slate-200"></td>
+                        <td class="no-print"></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+
+    <!-- Worker-Wise Photo / GPS Monthly Matrix for Single Site -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm sm:text-base font-black text-[#163F37] flex items-center gap-2">
+                    <i class="fa-solid fa-camera text-indigo-600"></i>
+                    <span>Worker-Wise Photo / GPS Attendance — {{ selected_site.name }} ({{ report.month_label }})</span>
+                </h2>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                    Registered active workers ke monthly check-in punches (P = Present, Hours = Total logged duration).
+                </p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-bold border border-indigo-200">
+                {{ report.summary.gps_total_punches }} Punch{{ 'es' if report.summary.gps_total_punches != 1 else '' }}
+            </span>
+        </div>
+
+        {% if report.worker_matrix %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-[11px] border-collapse">
+                <thead>
+                    <tr class="bg-slate-100 text-slate-700 uppercase font-black border-b border-slate-300">
+                        <th class="sticky-col-1 bg-slate-100 py-2 px-2 text-left border-r border-slate-200 min-w-[150px]">WORKER</th>
+                        <th class="py-2 px-2 text-center border-r border-slate-200 min-w-[85px]">ROLE</th>
+                        {% for dm in report.days_meta %}
+                        <th class="py-1.5 px-1 text-center border-r border-slate-200 min-w-[24px] {% if dm.is_sunday %}bg-rose-50 text-rose-700{% endif %}">
+                            {{ '%02d'|format(dm.day) }}
+                        </th>
+                        {% endfor %}
+                        <th class="py-2 px-2 text-center bg-emerald-50 text-emerald-900 border-l border-slate-300 min-w-[56px]">DAYS</th>
+                        <th class="py-2 px-2 text-center bg-slate-200/70 border-l border-slate-200 min-w-[52px]">HRS</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200">
+                    {% for wm in report.worker_matrix %}
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="sticky-col-1 bg-white py-2 px-2 font-bold text-[#163F37] border-r border-slate-200 whitespace-nowrap">
+                            {{ wm.worker_name }}
+                            {% if wm.phone %}<span class="block text-[9px] text-slate-400 font-normal">{{ wm.phone }}</span>{% endif %}
+                        </td>
+                        <td class="py-2 px-2 text-center text-slate-600 font-semibold border-r border-slate-100 whitespace-nowrap">{{ wm.role }}</td>
+                        {% for wc in wm.cells %}
+                        <td class="p-0.5 text-center border-r border-slate-100">
+                            {% if wc %}
+                            <span title="In: {{ wc.check_in or '—' }} | Out: {{ wc.check_out or '—' }}{% if wc.has_photo %} (Photo){% endif %}"
+                                  class="inline-flex items-center justify-center w-5 h-5 rounded font-black text-[10px]
+                                  {% if wc.status == 'left' %}bg-amber-100 text-amber-800 border border-amber-300{% else %}bg-emerald-100 text-emerald-800 border border-emerald-300{% endif %}">
+                                P
+                            </span>
+                            {% else %}
+                            <span class="text-slate-300">·</span>
+                            {% endif %}
+                        </td>
+                        {% endfor %}
+                        <td class="py-2 px-2 text-center font-black text-emerald-800 bg-emerald-50/50 border-l border-slate-300">{{ wm.present_days }}</td>
+                        <td class="py-2 px-2 text-center font-bold text-slate-700 bg-slate-50 border-l border-slate-200">{{ wm.total_hours }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="p-6 text-center text-xs text-slate-500">
+            Is site par abhi tak koi active worker registered nahi hai.
+            <a href="{{ url_for('attendance_view') }}" class="text-[#166534] font-bold hover:underline ml-1">Daily Attendance se worker add karein →</a>
+        </div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+</div>
+
+<script>
+function navigateMonthly(monthVal, siteId) {
+    if (!monthVal) return;
+    const params = new URLSearchParams();
+    params.set('month', monthVal);
+    if (siteId && String(siteId).trim() !== '') {
+        params.set('site_id', String(siteId).trim());
+    }
+    window.location.href = '/attendance/monthly?' + params.toString();
+}
+
+function filterSiteMatrixRows(query) {
+    const q = (query || '').trim().toLowerCase();
+    document.querySelectorAll('.site-matrix-row').forEach(row => {
+        const name = row.getAttribute('data-site-name') || '';
+        row.style.display = (!q || name.includes(q)) ? '' : 'none';
+    });
+}
+</script>
+{% endblock %}

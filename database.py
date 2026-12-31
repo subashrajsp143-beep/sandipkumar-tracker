@@ -793,6 +793,379 @@ def get_daily_manpower(att_date):
 
     return rows, totals
 
+def get_available_manpower_months(site_id=None):
+    """
+    Returns distinct YYYY-MM months that have daily_manpower or geo_attendance records,
+    ordered newest first, with summary metadata.
+    """
+    import calendar
+    conn = get_db()
+    cursor = conn.cursor()
+    months_map = {}
+
+    if site_id:
+        cursor.execute("""
+            SELECT substr(att_date, 1, 7) AS ym,
+                   COUNT(DISTINCT att_date) AS days_count,
+                   SUM(total) AS total_mandays
+            FROM daily_manpower
+            WHERE site_id = ? AND att_date IS NOT NULL AND length(att_date) >= 7
+            GROUP BY ym
+        """, (int(site_id),))
+    else:
+        cursor.execute("""
+            SELECT substr(att_date, 1, 7) AS ym,
+                   COUNT(DISTINCT att_date) AS days_count,
+                   SUM(total) AS total_mandays
+            FROM daily_manpower
+            WHERE att_date IS NOT NULL AND length(att_date) >= 7
+            GROUP BY ym
+        """)
+    for r in cursor.fetchall():
+        ym = r["ym"]
+        if ym:
+            months_map[ym] = {
+                "ym": ym,
+                "days_count": int(r["days_count"] or 0),
+                "total_mandays": int(r["total_mandays"] or 0),
+                "gps_punches": 0
+            }
+
+    if site_id:
+        cursor.execute("""
+            SELECT substr(att_date, 1, 7) AS ym,
+                   COUNT(*) AS gps_cnt
+            FROM geo_attendance
+            WHERE site_id = ? AND status IN ('present', 'left')
+              AND att_date IS NOT NULL AND length(att_date) >= 7
+            GROUP BY ym
+        """, (int(site_id),))
+    else:
+        cursor.execute("""
+            SELECT substr(att_date, 1, 7) AS ym,
+                   COUNT(*) AS gps_cnt
+            FROM geo_attendance
+            WHERE status IN ('present', 'left')
+              AND att_date IS NOT NULL AND length(att_date) >= 7
+            GROUP BY ym
+        """)
+    for r in cursor.fetchall():
+        ym = r["ym"]
+        if ym:
+            if ym not in months_map:
+                months_map[ym] = {"ym": ym, "days_count": 0, "total_mandays": 0, "gps_punches": 0}
+            months_map[ym]["gps_punches"] = int(r["gps_cnt"] or 0)
+
+    conn.close()
+
+    result = []
+    for ym in sorted(months_map.keys(), reverse=True):
+        entry = months_map[ym]
+        try:
+            y, m = int(ym[:4]), int(ym[5:7])
+            entry["label"] = f"{calendar.month_name[m]} {y}"
+            entry["short_label"] = f"{calendar.month_abbr[m]} {y}"
+        except Exception:
+            entry["label"] = ym
+            entry["short_label"] = ym
+        result.append(entry)
+    return result
+
+
+def get_monthly_manpower_report(month_str, site_id=None):
+    """
+    Returns full month-wise attendance report for either all 21 sites (matrix + role summary)
+    or a single site (day-by-day register + worker GPS/photo attendance matrix).
+    month_str format: YYYY-MM
+    """
+    import calendar
+    year = int(month_str[:4])
+    month = int(month_str[5:7])
+    num_days = calendar.monthrange(year, month)[1]
+    month_label = f"{calendar.month_name[month]} {year}"
+
+    days_meta = []
+    for d in range(1, num_days + 1):
+        dt_obj = datetime.date(year, month, d)
+        days_meta.append({
+            "day": d,
+            "date_str": dt_obj.strftime("%Y-%m-%d"),
+            "weekday": dt_obj.strftime("%a"),
+            "weekday_short": dt_obj.strftime("%a")[0],
+            "is_sunday": dt_obj.weekday() == 6
+        })
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if site_id:
+        cursor.execute("SELECT id, name, code, supervisor, contact FROM sites WHERE id = ?", (int(site_id),))
+    else:
+        cursor.execute("SELECT id, name, code, supervisor, contact FROM sites")
+    sites_rows = [dict(r) for r in cursor.fetchall()]
+
+    order_dict = {name.lower(): idx for idx, name in enumerate(MANPOWER_SITE_ORDER)}
+    sites_rows.sort(key=lambda r: order_dict.get(r["name"].lower(), 999))
+
+    if site_id:
+        cursor.execute("""
+            SELECT site_id, att_date, site_incharge, supervisor, electrician, gi_mistri,
+                   deo, plumber, helper, other, total, COALESCE(remarks, '') AS remarks,
+                   COALESCE(updated_by, '') AS updated_by
+            FROM daily_manpower
+            WHERE site_id = ? AND att_date LIKE ?
+            ORDER BY att_date ASC
+        """, (int(site_id), month_str + "-%"))
+    else:
+        cursor.execute("""
+            SELECT site_id, att_date, site_incharge, supervisor, electrician, gi_mistri,
+                   deo, plumber, helper, other, total, COALESCE(remarks, '') AS remarks,
+                   COALESCE(updated_by, '') AS updated_by
+            FROM daily_manpower
+            WHERE att_date LIKE ?
+            ORDER BY att_date ASC
+        """, (month_str + "-%",))
+    raw_rows = [dict(r) for r in cursor.fetchall()]
+
+    # Fetch GPS/photo punches for the month
+    if site_id:
+        cursor.execute("""
+            SELECT w.id AS worker_id, w.name AS worker_name, w.role, w.phone,
+                   a.att_date, a.check_in_time, a.check_out_time, a.total_minutes, a.status,
+                   CASE WHEN a.photo_url IS NOT NULL AND a.photo_url != '' THEN 1 ELSE 0 END AS has_photo
+            FROM site_workers w
+            LEFT JOIN geo_attendance a
+              ON a.worker_id = w.id AND a.att_date LIKE ?
+            WHERE w.site_id = ? AND w.is_active = 1
+            ORDER BY w.role, w.name, a.att_date
+        """, (month_str + "-%", int(site_id)))
+        geo_raw = [dict(r) for r in cursor.fetchall()]
+        gps_total_punches = sum(1 for g in geo_raw if g.get("status") in ("present", "left"))
+    else:
+        geo_raw = []
+        cursor.execute("""
+            SELECT COUNT(*) AS cnt
+            FROM geo_attendance
+            WHERE att_date LIKE ? AND status IN ('present', 'left')
+        """, (month_str + "-%",))
+        gps_total_punches = int((cursor.fetchone() or {"cnt": 0})["cnt"] or 0)
+
+    conn.close()
+
+    # Index daily_manpower by (site_id, day)
+    role_keys = ["site_incharge", "supervisor", "electrician", "gi_mistri", "deo", "plumber", "helper", "other"]
+    by_site_day = {}
+    recorded_dates_set = set()
+    for r in raw_rows:
+        att_date = r.get("att_date") or ""
+        if len(att_date) >= 10:
+            try:
+                day_num = int(att_date[8:10])
+            except ValueError:
+                continue
+            by_site_day[(int(r["site_id"]), day_num)] = r
+            recorded_dates_set.add(att_date)
+
+    # Build matrix rows (one per site)
+    site_matrix = []
+    day_totals = {d["day"]: 0 for d in days_meta}
+    grand_role_totals = {rk: 0 for rk in role_keys}
+    grand_total_mandays = 0
+    grand_active_site_days = 0
+
+    for s in sites_rows:
+        sid = int(s["id"])
+        cells = []
+        role_sums = {rk: 0 for rk in role_keys}
+        working_days = 0
+        recorded_days = 0
+        closed_days = 0
+        total_mandays = 0
+
+        for dm in days_meta:
+            dnum = dm["day"]
+            rec = by_site_day.get((sid, dnum))
+            if rec:
+                recorded_days += 1
+                day_total = int(rec.get("total") or 0)
+                rem = (rec.get("remarks") or "").strip()
+                if day_total > 0:
+                    working_days += 1
+                    grand_active_site_days += 1
+                    status = "working"
+                else:
+                    closed_days += 1
+                    status = "closed"
+                total_mandays += day_total
+                day_totals[dnum] += day_total
+                for rk in role_keys:
+                    val = int(rec.get(rk) or 0)
+                    role_sums[rk] += val
+                    grand_role_totals[rk] += val
+                tip_parts = [f"{rk.replace('_', ' ').title()}: {int(rec.get(rk) or 0)}" for rk in role_keys if int(rec.get(rk) or 0) > 0]
+                if rem:
+                    tip_parts.append(f"Remarks: {rem}")
+                tooltip = f"{s['name']} ({dm['date_str']}) — Total: {day_total}" + (" | " + ", ".join(tip_parts) if tip_parts else "")
+                cells.append({
+                    "day": dnum,
+                    "date_str": dm["date_str"],
+                    "is_sunday": dm["is_sunday"],
+                    "recorded": True,
+                    "status": status,
+                    "total": day_total,
+                    "remarks": rem,
+                    "tooltip": tooltip
+                })
+            else:
+                cells.append({
+                    "day": dnum,
+                    "date_str": dm["date_str"],
+                    "is_sunday": dm["is_sunday"],
+                    "recorded": False,
+                    "status": "empty",
+                    "total": 0,
+                    "remarks": "",
+                    "tooltip": f"{s['name']} ({dm['date_str']}) — No entry"
+                })
+
+        grand_total_mandays += total_mandays
+        avg_per_day = round(total_mandays / working_days, 1) if working_days > 0 else 0.0
+        site_matrix.append({
+            "site_id": sid,
+            "site_name": s["name"],
+            "site_code": s["code"],
+            "supervisor": s.get("supervisor") or "",
+            "cells": cells,
+            "role_sums": role_sums,
+            "working_days": working_days,
+            "recorded_days": recorded_days,
+            "closed_days": closed_days,
+            "total_mandays": total_mandays,
+            "avg_per_day": avg_per_day
+        })
+
+    # Build day-by-day rows for single-site view
+    single_site_days = []
+    if site_id and sites_rows:
+        sid = int(sites_rows[0]["id"])
+        for dm in days_meta:
+            dnum = dm["day"]
+            rec = by_site_day.get((sid, dnum))
+            if rec:
+                tot = int(rec.get("total") or 0)
+                rem = (rec.get("remarks") or "").strip()
+                row_obj = {
+                    "day": dnum,
+                    "date_str": dm["date_str"],
+                    "display_date": f"{dnum:02d} {month_str[5:7]}/{year}",
+                    "weekday": dm["weekday"],
+                    "is_sunday": dm["is_sunday"],
+                    "recorded": True,
+                    "status": "working" if tot > 0 else "closed",
+                    "total": tot,
+                    "remarks": rem,
+                    "updated_by": rec.get("updated_by") or ""
+                }
+                for rk in role_keys:
+                    row_obj[rk] = int(rec.get(rk) or 0)
+            else:
+                row_obj = {
+                    "day": dnum,
+                    "date_str": dm["date_str"],
+                    "display_date": f"{dnum:02d} {month_str[5:7]}/{year}",
+                    "weekday": dm["weekday"],
+                    "is_sunday": dm["is_sunday"],
+                    "recorded": False,
+                    "status": "empty",
+                    "total": 0,
+                    "remarks": "",
+                    "updated_by": ""
+                }
+                for rk in role_keys:
+                    row_obj[rk] = 0
+            single_site_days.append(row_obj)
+
+    # Build worker-wise GPS/photo summary for single-site view
+    worker_matrix = []
+    if site_id and geo_raw:
+        w_map = {}
+        for g in geo_raw:
+            wid = g["worker_id"]
+            if wid not in w_map:
+                w_map[wid] = {
+                    "worker_id": wid,
+                    "worker_name": g["worker_name"],
+                    "role": g["role"],
+                    "phone": g.get("phone") or "",
+                    "days_map": {},
+                    "present_days": 0,
+                    "total_minutes": 0,
+                    "photo_days": 0
+                }
+            att_date = g.get("att_date")
+            st = g.get("status")
+            if att_date and len(att_date) >= 10:
+                try:
+                    dnum = int(att_date[8:10])
+                except ValueError:
+                    continue
+                if st in ("present", "left"):
+                    w_map[wid]["days_map"][dnum] = {
+                        "status": st,
+                        "check_in": (g.get("check_in_time") or "")[11:16],
+                        "check_out": (g.get("check_out_time") or "")[11:16],
+                        "has_photo": bool(g.get("has_photo"))
+                    }
+                    w_map[wid]["present_days"] += 1
+                    w_map[wid]["total_minutes"] += int(g.get("total_minutes") or 0)
+                    if g.get("has_photo"):
+                        w_map[wid]["photo_days"] += 1
+        for wm in w_map.values():
+            wm["cells"] = [
+                wm["days_map"].get(dm["day"]) for dm in days_meta
+            ]
+            wm["total_hours"] = round(wm["total_minutes"] / 60.0, 1)
+            worker_matrix.append(wm)
+
+    days_recorded = len(recorded_dates_set)
+    avg_daily_total = round(grand_total_mandays / days_recorded, 1) if days_recorded > 0 else 0.0
+    peak_day_num = max(day_totals, key=lambda k: day_totals[k]) if day_totals else None
+    peak_day_val = day_totals[peak_day_num] if (peak_day_num is not None) else 0
+    peak_day_date = f"{peak_day_num:02d} {calendar.month_abbr[month]} {year}" if (peak_day_num and peak_day_val > 0) else "-"
+
+    active_days_count = sum(1 for v in day_totals.values() if v > 0)
+    closed_days_count = (site_matrix[0]["closed_days"] if (site_id and site_matrix) else sum(s["closed_days"] for s in site_matrix))
+
+    summary = {
+        "total_mandays": grand_total_mandays,
+        "days_in_month": num_days,
+        "days_recorded": days_recorded,
+        "active_days": active_days_count,
+        "closed_days": closed_days_count,
+        "avg_daily_total": avg_daily_total,
+        "peak_day_val": peak_day_val,
+        "peak_day_date": peak_day_date,
+        "gps_total_punches": gps_total_punches,
+        "sites_count": len(sites_rows),
+        "active_sites_in_month": sum(1 for s in site_matrix if s["total_mandays"] > 0),
+        "role_totals": grand_role_totals
+    }
+
+    return {
+        "month_str": month_str,
+        "month_label": month_label,
+        "year": year,
+        "month": month,
+        "num_days": num_days,
+        "days_meta": days_meta,
+        "day_totals": day_totals,
+        "site_matrix": site_matrix,
+        "single_site_days": single_site_days,
+        "worker_matrix": worker_matrix,
+        "summary": summary
+    }
+
+
 def save_daily_manpower(att_date, rows_data, updated_by=""):
     """
     Upserts daily manpower rows for a date.
